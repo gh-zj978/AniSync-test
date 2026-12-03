@@ -11,34 +11,49 @@ import androidx.lifecycle.viewModelScope
 import com.anisync.android.R
 import com.anisync.android.data.AppSettings
 import com.anisync.android.data.NotificationBadgeStore
+import com.anisync.android.data.account.AccountStore
 import com.anisync.android.data.filterAdultActivities
 import com.anisync.android.data.util.AppLocale
+import com.anisync.android.domain.ADULT_GENRES
 import com.anisync.android.domain.ActivityRepository
 import com.anisync.android.domain.AnimeStatistics
-import com.anisync.android.domain.stats.activityInsights
-import com.anisync.android.domain.stats.ScoreBucket
-import com.anisync.android.domain.stats.eras
-import com.anisync.android.domain.stats.scoreBuckets
-import com.anisync.android.domain.stats.summarizeScores
-import com.anisync.android.domain.stats.uncountedChanges
-import com.anisync.android.presentation.statistics.bucketActivityDays
 import com.anisync.android.domain.CachePolicy
 import com.anisync.android.domain.FavoriteKind
 import com.anisync.android.domain.FavoriteKindItems
 import com.anisync.android.domain.GenreStat
+import com.anisync.android.domain.GetProfileUseCase
+import com.anisync.android.domain.LibraryEntry
+import com.anisync.android.domain.LibraryStatus
+import com.anisync.android.domain.MainTab
+import com.anisync.android.domain.MangaStatistics
 import com.anisync.android.domain.PeopleList
 import com.anisync.android.domain.PeopleSort
 import com.anisync.android.domain.PersonStat
-import com.anisync.android.domain.GetProfileUseCase
-import com.anisync.android.domain.ADULT_GENRES
-import com.anisync.android.domain.LibraryEntry
-import com.anisync.android.domain.LibraryStatus
-import com.anisync.android.domain.MangaStatistics
 import com.anisync.android.domain.ProfileRepository
 import com.anisync.android.domain.Result
+import com.anisync.android.domain.SocialList
 import com.anisync.android.domain.StatisticsRepository
+import com.anisync.android.domain.TabReselectBus
+import com.anisync.android.domain.UserProfile
+import com.anisync.android.domain.map
+import com.anisync.android.domain.observeTab
+import com.anisync.android.domain.stats.ScoreBucket
+import com.anisync.android.domain.stats.activityInsights
+import com.anisync.android.domain.stats.eras
+import com.anisync.android.domain.stats.scoreBuckets
+import com.anisync.android.domain.stats.summarizeScores
+import com.anisync.android.domain.stats.uncountedChanges
 import com.anisync.android.presentation.components.alert.ToastManager
 import com.anisync.android.presentation.components.alert.ToastType
+import com.anisync.android.presentation.profile.lists.ProfileListDeriver
+import com.anisync.android.presentation.profile.lists.ProfileListFilters
+import com.anisync.android.presentation.profile.lists.ProfileListSheet
+import com.anisync.android.presentation.profile.lists.ProfileListTools
+import com.anisync.android.presentation.profile.lists.ProfileListView
+import com.anisync.android.presentation.profile.lists.ProfileListsDerived
+import com.anisync.android.presentation.statistics.bucketActivityDays
+import com.anisync.android.presentation.util.RecentPages
+import com.anisync.android.type.MediaType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -48,12 +63,15 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
@@ -62,19 +80,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import javax.inject.Inject
-import com.anisync.android.domain.MainTab
-import com.anisync.android.domain.TabReselectBus
-import com.anisync.android.domain.observeTab
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.flowOn
-import com.anisync.android.presentation.profile.lists.ProfileListDeriver
-import com.anisync.android.presentation.profile.lists.ProfileListFilters
-import com.anisync.android.presentation.profile.lists.ProfileListsDerived
-import com.anisync.android.presentation.profile.lists.ProfileListSheet
-import com.anisync.android.presentation.profile.lists.ProfileListTools
-import com.anisync.android.presentation.profile.lists.ProfileListView
-import com.anisync.android.type.MediaType
 
 private val LIBRARY_STATUS_DISPLAY_ORDER = arrayOf(
     LibraryStatus.CURRENT,
@@ -100,6 +105,9 @@ class ProfileViewModel @Inject constructor(
     private val toastManager: ToastManager,
     private val recapEntries: com.anisync.android.presentation.recap.RecapEntries,
     private val statsLauncher: com.anisync.android.domain.ProfileStatsLauncher,
+    private val accountStore: AccountStore,
+    private val recentPages: RecentPages,
+    private val followRequests: com.anisync.android.domain.FollowRequestRepository,
     @ApplicationContext private val context: Context,
     tabReselectBus: TabReselectBus,
     savedStateHandle: SavedStateHandle
@@ -196,6 +204,9 @@ class ProfileViewModel @Inject constructor(
         val isFollowingUser: Boolean = false,
         val isFollowerOfViewer: Boolean = false,
         val isFollowLoading: Boolean = false,
+        val isFollowRequested: Boolean = false,
+        val takesFollowRequests: Boolean = false,
+        val isCancelRequestConfirmVisible: Boolean = false,
         val editingActivity: com.anisync.android.domain.UserActivity? = null,
         val isSavingActivityEdit: Boolean = false,
         val followerToRemove: com.anisync.android.domain.SocialUser? = null,
@@ -217,14 +228,20 @@ class ProfileViewModel @Inject constructor(
         val followingTotal: Int? = null,
         val followersTotal: Int? = null,
         val mutualsTotal: Int? = null,
-        val hasFetchedSocialData: Boolean = false,
-        val socialPage: Int = 1,
+        val fetchedSocial: Set<SocialList> = emptySet(),
+        /** The last page loaded of each list, which page on their own. */
+        val socialPages: Map<SocialList, Int> = emptyMap(),
         val followingHasNextPage: Boolean = false,
         val followersHasNextPage: Boolean = false,
         val mutualsHasNextPage: Boolean = false,
         val threadsHasNextPage: Boolean = false,
         val commentsHasNextPage: Boolean = false,
-        val isSocialPaginating: Boolean = false
+        val isSocialPaginating: Boolean = false,
+        val followRequests: List<com.anisync.android.domain.SocialUser> = emptyList(),
+        val followRequestsHasNextPage: Boolean = false,
+        val hasFetchedFollowRequests: Boolean = false,
+        val isFollowRequestsLoading: Boolean = false,
+        val answeringFollowRequests: Set<Int> = emptySet()
     )
 
     private val socialState = MutableStateFlow(SocialState())
@@ -351,6 +368,12 @@ class ProfileViewModel @Inject constructor(
         ?.trim()
         ?.removePrefix("@")
         ?.takeIf { it.isNotBlank() }
+
+    private fun ownerId(): Int = accountStore.activeOwnerId()
+    private val profileKey = targetUsername?.lowercase().orEmpty()
+
+    /** The profile as it was last drawn, so opening it again draws it on the first frame. */
+    private val rememberedProfile = recentPages.profiles.get(ownerId(), profileKey)
     // Payload `forceNetwork` controls Apollo fetch policy for the target-profile
     // path (other users). `false` is used by the cold-open auto-refresh so the
     // normalized cache renders instantly; `true` is used by pull-to-refresh.
@@ -361,7 +384,7 @@ class ProfileViewModel @Inject constructor(
      * re-fetch) skip the Loading skeleton, so the content stays mounted and the
      * scroll position / selected tab survive re-entry instead of being reset.
      */
-    private var lastLoadedTargetProfile: com.anisync.android.domain.UserProfile? = null
+    private var lastLoadedTargetProfile: UserProfile? = rememberedProfile
 
     /**
      * Own-profile load failure, set only once the retries below are spent and Room still holds
@@ -386,21 +409,26 @@ class ProfileViewModel @Inject constructor(
             // the freshly-loaded own profile, so a picture changed on AniList shows up here too.
             .onEach { state ->
                 hasCachedOwnProfile = state.profile != null
-                state.profile?.let { accountManager.updateActiveDetails(it.name, it.avatarUrl) }
+                state.profile?.let {
+                    accountManager.updateActiveDetails(it.name, it.avatarUrl)
+                    recentPages.profiles.put(ownerId(), profileKey, it)
+                }
             }
-            .onStart { emit(ProfileUiState(isLoading = true)) }
+            .onStart {
+                emit(
+                    rememberedProfile?.let { ProfileUiState(isLoading = false, profile = it) }
+                        ?: ProfileUiState(isLoading = true)
+                )
+            }
             .catch { e -> emit(ProfileUiState(isLoading = false, errorMessage = e.message ?: "Unknown error")) }
     } else {
         targetRefreshSignal
             .onStart { emit(false) }
             .flatMapLatest { forceNetwork ->
                 kotlinx.coroutines.flow.flow {
-                    // Skeleton only on the first load. On a refresh keep the loaded
-                    // profile on screen so ProfileContent stays mounted and scroll /
-                    // tab state are preserved (don't flash a Loading state on enter).
-                    if (lastLoadedTargetProfile == null) {
-                        emit(ProfileUiState(isLoading = true))
-                    }
+                    // Skeleton only on the first load. A refresh leaves the page as it is, saved copy
+                    // notice included, so ProfileContent stays mounted and scroll and tab survive.
+                    if (lastLoadedTargetProfile == null) emit(ProfileUiState(isLoading = true))
                     // A rate limit on the first visit keeps the loader up and asks again once it is over.
                     val fetched = retryAfterRateLimit(shouldWait = { lastLoadedTargetProfile == null }) {
                         profileRepository.fetchUserProfile(targetUsername, forceNetwork)
@@ -408,6 +436,7 @@ class ProfileViewModel @Inject constructor(
                     when (val result = fetched) {
                         is Result.Success -> {
                             lastLoadedTargetProfile = result.data.profile
+                            recentPages.profiles.put(ownerId(), profileKey, result.data.profile)
                             localState.update { it.copy(activitiesFailed = result.data.activitiesFailed) }
                             emit(ProfileUiState(isLoading = false, profile = result.data.profile))
                         }
@@ -429,6 +458,7 @@ class ProfileViewModel @Inject constructor(
                     }
                 }
             }
+            .onStart { lastLoadedTargetProfile?.let { emit(ProfileUiState(isLoading = false, profile = it)) } }
     }
 
     private val _scrollToTopRequest = MutableStateFlow(0L)
@@ -701,6 +731,9 @@ class ProfileViewModel @Inject constructor(
             isFollowingUser = local.isFollowingUser,
             isFollowerOfViewer = local.isFollowerOfViewer,
             isFollowLoading = local.isFollowLoading,
+            isFollowRequested = local.isFollowRequested,
+            takesFollowRequests = local.takesFollowRequests,
+            isCancelRequestConfirmVisible = local.isCancelRequestConfirmVisible,
             selectedTab = local.selectedTab,
             lastListTab = local.lastListTab,
             selectedActivityFilter = local.selectedActivityFilter,
@@ -760,6 +793,10 @@ class ProfileViewModel @Inject constructor(
             threadsHasNextPage = social.threadsHasNextPage,
             commentsHasNextPage = social.commentsHasNextPage,
             isSocialPaginating = social.isSocialPaginating,
+            followRequests = social.followRequests,
+            followRequestsHasNextPage = social.followRequestsHasNextPage,
+            isFollowRequestsLoading = social.isFollowRequestsLoading,
+            answeringFollowRequests = social.answeringFollowRequests,
             reviews = reviews.reviews,
             isReviewsLoading = reviews.isReviewsLoading,
             reviewsErrorMessage = reviews.reviewsErrorMessage,
@@ -787,14 +824,21 @@ class ProfileViewModel @Inject constructor(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Lazily,
-        initialValue = ProfileUiState(isLoading = true, targetName = targetUsername)
+        initialValue = ProfileUiState(
+            isLoading = rememberedProfile == null,
+            profile = rememberedProfile,
+            targetName = targetUsername,
+            titleLanguage = appSettings.titleLanguage.value
+        )
     )
 
     init {
         observeTargetProfileForFollowState()
         openLinkedTab()
         viewModelScope.launch {
-            val profileId = uiState.first { it.profile != null }.profile?.id ?: return@launch
+            val profile = uiState.first { it.profile != null }.profile ?: return@launch
+            if (profile.isLocked) return@launch
+            val profileId = profile.id
             val result = profileRepository.getPeopleCounts(profileId)
             if (result is Result.Success) {
                 val (following, followers) = result.data
@@ -858,6 +902,9 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
+    /** AniList keeps this profile's lists, activity and people from the viewer, so none is asked for. */
+    private fun profileIsLocked(): Boolean = uiState.value.profile?.isLocked == true
+
     /** Pulls the current `Viewer.unreadNotificationCount`; called on screen resume. */
     fun refreshNotificationBadge() {
         if (!targetUsername.isNullOrBlank()) return
@@ -869,11 +916,17 @@ class ProfileViewModel @Inject constructor(
             is ProfileAction.Refresh -> refresh(forceNetwork = action.forceNetwork)
             ProfileAction.RetryStats -> fetchStats(forceRefresh = true)
             ProfileAction.RetryRecaps -> loadRecaps(refresh = false, force = true)
-            is ProfileAction.ToggleFollow -> if (localState.value.isFollowingUser) {
-                localState.update { it.copy(isUnfollowConfirmVisible = true) }
-            } else {
-                toggleFollow()
+            is ProfileAction.ToggleFollow -> when {
+                localState.value.isFollowingUser -> localState.update { it.copy(isUnfollowConfirmVisible = true) }
+                localState.value.isFollowRequested -> localState.update { it.copy(isCancelRequestConfirmVisible = true) }
+                else -> toggleFollow()
             }
+            ProfileAction.ConfirmCancelFollowRequest -> {
+                localState.update { it.copy(isCancelRequestConfirmVisible = false) }
+                cancelFollowRequest()
+            }
+            ProfileAction.DismissCancelFollowRequest ->
+                localState.update { it.copy(isCancelRequestConfirmVisible = false) }
             ProfileAction.ConfirmUnfollow -> {
                 localState.update { it.copy(isUnfollowConfirmVisible = false) }
                 toggleFollow()
@@ -890,8 +943,8 @@ class ProfileViewModel @Inject constructor(
                     )
                 }
                 if (action.tab == ProfileTab.STATS) loadRecaps(refresh = false)
-                if (action.tab == ProfileTab.SOCIAL && !socialState.value.hasFetchedSocialData) {
-                    fetchSocialData()
+                if (action.tab == ProfileTab.SOCIAL) {
+                    fetchSocialData(lists = SocialList.PEOPLE)
                 } else if (action.tab == ProfileTab.COMPARE) {
                     fetchListToCompare(localState.value.compareType)
                 } else if (action.tab == ProfileTab.ACTIVITY) {
@@ -921,7 +974,7 @@ class ProfileViewModel @Inject constructor(
             is ProfileAction.AddToPlanning -> addToPlanning(action.mediaId)
             is ProfileAction.SelectPeopleOrder -> {
                 localState.update { it.copy(peopleOrder = action.order) }
-                fetchSocialData(forceRefresh = true)
+                fetchSocialData(forceRefresh = true, lists = SocialList.PEOPLE)
             }
             is ProfileAction.TogglePersonFollow -> togglePersonFollow(action.user)
             ProfileAction.ClosePage -> {
@@ -1009,7 +1062,11 @@ class ProfileViewModel @Inject constructor(
                 localState.update {
                     it.copy(selectedSocialTab = action.tab)
                 }
+                if (action.tab == ProfileSocialTab.REQUESTS && !socialState.value.hasFetchedFollowRequests) {
+                    fetchFollowRequests()
+                }
             }
+            is ProfileAction.AnswerFollowRequest -> answerFollowRequest(action.user, action.accept)
 
             is ProfileAction.SetEditProfileDialogVisible -> {
                 localState.update {
@@ -1076,7 +1133,7 @@ class ProfileViewModel @Inject constructor(
             is ProfileAction.SetStatusComposerVisible ->
                 localState.update { it.copy(isStatusComposerVisible = action.visible) }
             is ProfileAction.PostStatus -> postStatus(action.text)
-            ProfileAction.RetrySocial -> fetchSocialData(forceRefresh = true)
+            ProfileAction.RetrySocial -> fetchSocialData(forceRefresh = true, lists = visibleSocialLists())
             is ProfileAction.ExpandCompareSection ->
                 localState.update { it.copy(compareExpanded = it.compareExpanded + action.key) }
             ProfileAction.RetryReviews -> fetchReviews(forceRefresh = true)
@@ -1094,6 +1151,7 @@ class ProfileViewModel @Inject constructor(
     }
 
     private fun fetchListToCompare(type: MediaType) {
+        if (profileIsLocked()) return
         if (type == MediaType.MANGA) fetchUserMangaList() else fetchUserAnimeList()
     }
 
@@ -1306,11 +1364,16 @@ class ProfileViewModel @Inject constructor(
                         when (selectedTab) {
                             // Social and reviews come in pages, and reloading one cuts it back to
                             // page 1. A soft refresh only fills in a list that has not loaded (#164).
-                            ProfileTab.SOCIAL -> fetchSocialData(forceRefresh = forceNetwork)
+                            ProfileTab.SOCIAL -> {
+                                fetchSocialData(forceRefresh = forceNetwork, lists = SocialList.PEOPLE)
+                                if (localState.value.selectedSocialTab == ProfileSocialTab.REQUESTS) {
+                                    fetchFollowRequests()
+                                }
+                            }
                             ProfileTab.ACTIVITY -> when (localState.value.selectedActivityFilter) {
                                 ProfileActivityFilter.REVIEWS -> fetchReviews(forceRefresh = forceNetwork)
                                 ProfileActivityFilter.THREADS, ProfileActivityFilter.COMMENTS ->
-                                    fetchSocialData(forceRefresh = forceNetwork)
+                                    fetchSocialData(forceRefresh = forceNetwork, lists = SocialList.POSTS)
                                 else -> Unit
                             }
                             ProfileTab.STATS -> fetchStats(forceRefresh = true)
@@ -1430,6 +1493,8 @@ class ProfileViewModel @Inject constructor(
                         it.copy(
                             isFollowingUser = result.data.isFollowing,
                             isFollowerOfViewer = result.data.isFollower,
+                            isFollowRequested = result.data.isRequested,
+                            takesFollowRequests = result.data.takesRequests,
                             isFollowLoading = false
                         )
                     }
@@ -1452,9 +1517,13 @@ class ProfileViewModel @Inject constructor(
                 is Result.Success -> {
                     localState.update {
                         it.copy(
-                            isFollowingUser = result.data,
+                            isFollowingUser = result.data.isFollowing,
+                            isFollowRequested = result.data.isRequested,
                             isFollowLoading = false
                         )
+                    }
+                    if (result.data.isRequested && !result.data.isFollowing) {
+                        toastManager.showToast(ToastType.SUCCESS, R.string.profile_follow_request_sent)
                     }
                 }
 
@@ -1466,7 +1535,25 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
+    private fun cancelFollowRequest() {
+        viewModelScope.launch {
+            val userId = uiState.value.profile?.id ?: return@launch
+            localState.update { it.copy(isFollowLoading = true) }
+            when (val result = followRequests.cancel(userId)) {
+                is Result.Success -> {
+                    localState.update { it.copy(isFollowRequested = false, isFollowLoading = false) }
+                    toastManager.showToast(ToastType.SUCCESS, R.string.profile_follow_request_cancelled)
+                }
+                is Result.Error -> {
+                    localState.update { it.copy(isFollowLoading = false) }
+                    toastManager.showResultError(result)
+                }
+            }
+        }
+    }
+
     private fun fetchReviews(forceRefresh: Boolean = false) {
+        if (profileIsLocked()) return
         if (reviewsState.value.isReviewsLoading) return
         if (!forceRefresh && reviewsState.value.hasFetchedReviews) return
 
@@ -1639,9 +1726,10 @@ class ProfileViewModel @Inject constructor(
     }
 
     private fun fetchActivityKind(filter: ProfileActivityFilter) {
+        if (profileIsLocked()) return
         when (filter) {
             ProfileActivityFilter.REVIEWS -> fetchReviews()
-            ProfileActivityFilter.THREADS, ProfileActivityFilter.COMMENTS -> fetchSocialData()
+            ProfileActivityFilter.THREADS, ProfileActivityFilter.COMMENTS -> fetchSocialData(lists = SocialList.POSTS)
             else -> Unit
         }
     }
@@ -1742,6 +1830,7 @@ class ProfileViewModel @Inject constructor(
 
     /** The profile carries one page of 25, so only a full page can hide more. */
     private fun fetchFavoritesOfKind(kind: FavoriteKind, forceRefresh: Boolean = false) {
+        if (profileIsLocked()) return
         val state = favoritesState.value
         if (kind in state.loadingKinds) return
         if (!forceRefresh && kind in state.kinds) return
@@ -1786,6 +1875,7 @@ class ProfileViewModel @Inject constructor(
      * a pull to refresh while it is open. The profile fetch only carries page 1.
      */
     private fun fetchFullFavoriteAnime(forceRefresh: Boolean = false) {
+        if (profileIsLocked()) return
         if (favoritesState.value.isAnimeLoading) return
         if (!forceRefresh && favoritesState.value.animeFetched) return
 
@@ -1805,6 +1895,7 @@ class ProfileViewModel @Inject constructor(
     }
 
     private fun fetchStats(forceRefresh: Boolean = false) {
+        if (profileIsLocked()) return
         if (statsState.value.isStatsLoading) return
         if (!forceRefresh && statsState.value.hasFetchedStats) return
 
@@ -2012,6 +2103,7 @@ class ProfileViewModel @Inject constructor(
     }
 
     private fun fetchUserAnimeList(forceRefresh: Boolean = false) {
+        if (profileIsLocked()) return
         if (mediaListState.value.isUserAnimeListLoading) return
         if (!forceRefresh && mediaListState.value.hasFetchedAnimeList) return
 
@@ -2044,6 +2136,7 @@ class ProfileViewModel @Inject constructor(
     }
 
     private fun fetchUserMangaList(forceRefresh: Boolean = false) {
+        if (profileIsLocked()) return
         if (mediaListState.value.isUserMangaListLoading) return
         if (!forceRefresh && mediaListState.value.hasFetchedMangaList) return
 
@@ -2075,9 +2168,16 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
-    private fun fetchSocialData(forceRefresh: Boolean = false) {
+    /**
+     * Loads the first page of [lists]. Each list is a request of its own on AniList's limit, so the
+     * People page and the forum posts each ask only for theirs, and a list already loaded is kept
+     * unless [forceRefresh].
+     */
+    private fun fetchSocialData(forceRefresh: Boolean = false, lists: Set<SocialList>) {
+        if (profileIsLocked()) return
         if (socialState.value.isSocialLoading) return
-        if (!forceRefresh && socialState.value.hasFetchedSocialData) return
+        val wanted = if (forceRefresh) lists else lists - socialState.value.fetchedSocial
+        if (wanted.isEmpty()) return
 
         viewModelScope.launch {
             socialState.update { it.copy(isSocialLoading = true, socialErrorMessage = null) }
@@ -2089,29 +2189,17 @@ class ProfileViewModel @Inject constructor(
 
             val policy = if (forceRefresh) CachePolicy.NetworkOnly else CachePolicy.NetworkFirst
             val sort = localState.value.peopleOrder.sort
-            when (val result = profileRepository.getSocialData(userId, page = 1, policy = policy, sort = sort)) {
+            when (val result = profileRepository.getSocialData(userId, page = 1, policy = policy, sort = sort, lists = wanted)) {
                 is Result.Success -> {
-                    val page = result.data
                     socialState.update {
-                        it.copy(
+                        it.withSocialPage(result.data, wanted, append = false).copy(
                             isSocialLoading = false,
-                            socialFollowing = page.data.following,
-                            socialFollowers = page.data.followers,
-                            socialMutuals = page.data.mutuals,
-                            socialThreads = page.data.threads,
-                            socialComments = page.data.comments,
-                            hasFetchedSocialData = true,
-                            socialPage = 1,
-                            followingTotal = page.followingTotal,
-                            followersTotal = page.followersTotal,
-                            mutualsTotal = page.mutualsTotal,
-                            followingHasNextPage = page.followingHasNextPage,
-                            followersHasNextPage = page.followersHasNextPage,
-                            mutualsHasNextPage = page.mutualsHasNextPage,
-                            threadsHasNextPage = page.threadsHasNextPage,
-                            commentsHasNextPage = page.commentsHasNextPage
+                            fetchedSocial = it.fetchedSocial + wanted,
+                            socialPages = it.socialPages + wanted.associateWith { 1 }
                         )
                     }
+                    // A page opened while this one was loading asked for nothing, so it asks now.
+                    fetchSocialData(lists = visibleSocialLists())
                 }
                 is Result.Error -> {
                     socialState.update {
@@ -2125,18 +2213,80 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
+    /** The lists the open page shows: the people page, or the Activity tab's forum chips. */
+    private fun visibleSocialLists(): Set<SocialList> {
+        val local = localState.value
+        return when {
+            local.selectedTab == ProfileTab.SOCIAL -> SocialList.PEOPLE
+            local.selectedTab == ProfileTab.ACTIVITY && (
+                local.selectedActivityFilter == ProfileActivityFilter.THREADS ||
+                    local.selectedActivityFilter == ProfileActivityFilter.COMMENTS
+                ) -> SocialList.POSTS
+            else -> emptySet()
+        }
+    }
+
+    private fun SocialState.withSocialPage(
+        page: com.anisync.android.domain.UserSocialPage,
+        lists: Set<SocialList>,
+        append: Boolean
+    ): SocialState {
+        // Dedupe by id: threads/comments are keyed by id in the list, so a carried-over item would
+        // crash with a duplicate key; users render in index-keyed rows but are deduped too.
+        fun <T> merge(old: List<T>, new: List<T>, id: (T) -> Int) = if (append) (old + new).distinctBy(id) else new
+        var next = this
+        if (SocialList.FOLLOWING in lists) next = next.copy(
+            socialFollowing = merge(next.socialFollowing, page.data.following) { it.id },
+            followingTotal = page.followingTotal ?: next.followingTotal,
+            followingHasNextPage = page.followingHasNextPage
+        )
+        if (SocialList.FOLLOWERS in lists) next = next.copy(
+            socialFollowers = merge(next.socialFollowers, page.data.followers) { it.id },
+            followersTotal = page.followersTotal ?: next.followersTotal,
+            followersHasNextPage = page.followersHasNextPage
+        )
+        if (SocialList.MUTUALS in lists) next = next.copy(
+            socialMutuals = merge(next.socialMutuals, page.data.mutuals) { it.id },
+            mutualsTotal = page.mutualsTotal ?: next.mutualsTotal,
+            mutualsHasNextPage = page.mutualsHasNextPage
+        )
+        if (SocialList.THREADS in lists) next = next.copy(
+            socialThreads = merge(next.socialThreads, page.data.threads) { it.id },
+            threadsHasNextPage = page.threadsHasNextPage
+        )
+        if (SocialList.COMMENTS in lists) next = next.copy(
+            socialComments = merge(next.socialComments, page.data.comments) { it.id },
+            commentsHasNextPage = page.commentsHasNextPage
+        )
+        return next
+    }
+
     private fun loadMoreSocial() {
+        if (profileIsLocked()) return
         val current = socialState.value
         if (current.isSocialLoading || current.isSocialPaginating) return
         val activeTab = localState.value.selectedSocialTab
-        val hasNext = when (activeTab) {
-            ProfileSocialTab.FOLLOWING -> current.followingHasNextPage
-            ProfileSocialTab.FOLLOWERS -> current.followersHasNextPage
-            ProfileSocialTab.MUTUALS -> current.mutualsHasNextPage
-            ProfileSocialTab.FORUM_THREADS -> current.threadsHasNextPage
-            ProfileSocialTab.FORUM_COMMENTS -> current.commentsHasNextPage
+        val list = when (activeTab) {
+            ProfileSocialTab.FOLLOWING -> SocialList.FOLLOWING
+            ProfileSocialTab.FOLLOWERS -> SocialList.FOLLOWERS
+            ProfileSocialTab.MUTUALS -> SocialList.MUTUALS
+            ProfileSocialTab.FORUM_THREADS -> SocialList.THREADS
+            ProfileSocialTab.FORUM_COMMENTS -> SocialList.COMMENTS
+            ProfileSocialTab.REQUESTS -> null
+        }
+        val hasNext = when (list) {
+            SocialList.FOLLOWING -> current.followingHasNextPage
+            SocialList.FOLLOWERS -> current.followersHasNextPage
+            SocialList.MUTUALS -> current.mutualsHasNextPage
+            SocialList.THREADS -> current.threadsHasNextPage
+            SocialList.COMMENTS -> current.commentsHasNextPage
+            null -> current.followRequestsHasNextPage
         }
         if (!hasNext) return
+        if (list == null) {
+            fetchFollowRequests(more = true)
+            return
+        }
 
         viewModelScope.launch {
             socialState.update { it.copy(isSocialPaginating = true) }
@@ -2146,32 +2296,15 @@ class ProfileViewModel @Inject constructor(
                 return@launch
             }
 
-            val nextPage = current.socialPage + 1
-            when (val result = profileRepository.getSocialData(userId, page = nextPage, sort = localState.value.peopleOrder.sort)) {
-                is Result.Success -> {
-                    val p = result.data
-                    socialState.update {
-                        it.copy(
-                            isSocialPaginating = false,
-                            socialPage = nextPage,
-                            // Dedupe by id: threads/comments are keyed by id in the list, so a
-                            // carried-over item would crash with a duplicate key; users render in
-                            // index-keyed rows but are deduped too to avoid showing twice.
-                            socialFollowing = (it.socialFollowing + p.data.following).distinctBy { u -> u.id },
-                            socialFollowers = (it.socialFollowers + p.data.followers).distinctBy { u -> u.id },
-                            socialMutuals = (it.socialMutuals + p.data.mutuals).distinctBy { u -> u.id },
-                            socialThreads = (it.socialThreads + p.data.threads).distinctBy { t -> t.id },
-                            socialComments = (it.socialComments + p.data.comments).distinctBy { c -> c.id },
-                            followingTotal = p.followingTotal ?: it.followingTotal,
-                            followersTotal = p.followersTotal ?: it.followersTotal,
-                            mutualsTotal = p.mutualsTotal ?: it.mutualsTotal,
-                            followingHasNextPage = p.followingHasNextPage,
-                            followersHasNextPage = p.followersHasNextPage,
-                            mutualsHasNextPage = p.mutualsHasNextPage,
-                            threadsHasNextPage = p.threadsHasNextPage,
-                            commentsHasNextPage = p.commentsHasNextPage
-                        )
-                    }
+            // Only the list being scrolled, the others page on their own when they are.
+            val nextPage = (current.socialPages[list] ?: 1) + 1
+            val sort = localState.value.peopleOrder.sort
+            when (val result = profileRepository.getSocialData(userId, page = nextPage, sort = sort, lists = setOf(list))) {
+                is Result.Success -> socialState.update {
+                    it.withSocialPage(result.data, setOf(list), append = true).copy(
+                        isSocialPaginating = false,
+                        socialPages = it.socialPages + (list to nextPage)
+                    )
                 }
                 is Result.Error -> {
                     socialState.update { it.copy(isSocialPaginating = false) }
@@ -2182,11 +2315,23 @@ class ProfileViewModel @Inject constructor(
 
     private fun togglePersonFollow(user: com.anisync.android.domain.SocialUser) {
         viewModelScope.launch {
-            when (val result = profileRepository.toggleFollow(user.id)) {
+            val result = if (user.isFollowRequested) {
+                followRequests.cancel(user.id).map { com.anisync.android.domain.FollowChange(isFollowing = false, isRequested = false) }
+            } else {
+                profileRepository.toggleFollow(user.id)
+            }
+            when (result) {
                 is Result.Success -> {
-                    val following = result.data
-                    fun List<com.anisync.android.domain.SocialUser>.flipped() =
-                        map { if (it.id == user.id) it.copy(isFollowing = following) else it }
+                    val change = result.data
+                    fun List<com.anisync.android.domain.SocialUser>.flipped() = map {
+                        if (it.id == user.id) it.copy(isFollowing = change.isFollowing, isFollowRequested = change.isRequested) else it
+                    }
+                    when {
+                        user.isFollowRequested ->
+                            toastManager.showToast(ToastType.SUCCESS, R.string.profile_follow_request_cancelled)
+                        change.isRequested && !change.isFollowing ->
+                            toastManager.showToast(ToastType.SUCCESS, R.string.profile_follow_request_sent)
+                    }
                     socialState.update {
                         it.copy(
                             socialFollowing = it.socialFollowing.flipped(),
@@ -2194,6 +2339,59 @@ class ProfileViewModel @Inject constructor(
                             socialMutuals = it.socialMutuals.flipped()
                         )
                     }
+                }
+                is Result.Error -> toastManager.showResultError(result)
+            }
+        }
+    }
+
+    /**
+     * People asking to follow the viewer. Answering one takes it off AniList's list, so the next page
+     * starts where the rows that are left end rather than at a page number that has moved.
+     */
+    private fun fetchFollowRequests(more: Boolean = false) {
+        val current = socialState.value
+        if (current.isFollowRequestsLoading) return
+        val loaded = if (more) current.followRequests else emptyList()
+        val page = loaded.size / com.anisync.android.domain.FollowRequestRepository.PER_PAGE + 1
+        socialState.update { it.copy(isFollowRequestsLoading = true) }
+        viewModelScope.launch {
+            when (val result = followRequests.received(page)) {
+                is Result.Success -> socialState.update {
+                    it.copy(
+                        followRequests = (loaded + result.data.users).distinctBy { user -> user.id },
+                        followRequestsHasNextPage = result.data.hasNextPage,
+                        hasFetchedFollowRequests = true,
+                        isFollowRequestsLoading = false
+                    )
+                }
+                is Result.Error -> {
+                    socialState.update { it.copy(isFollowRequestsLoading = false) }
+                    toastManager.showResultError(result)
+                }
+            }
+        }
+    }
+
+    private fun answerFollowRequest(user: com.anisync.android.domain.SocialUser, accept: Boolean) {
+        if (user.id in socialState.value.answeringFollowRequests) return
+        socialState.update { it.copy(answeringFollowRequests = it.answeringFollowRequests + user.id) }
+        viewModelScope.launch {
+            val result = if (accept) followRequests.approve(user.id) else followRequests.decline(user.id)
+            socialState.update { it.copy(answeringFollowRequests = it.answeringFollowRequests - user.id) }
+            when (result) {
+                is Result.Success -> {
+                    socialState.update {
+                        it.copy(
+                            followRequests = it.followRequests.filterNot { request -> request.id == user.id },
+                            followersTotal = if (accept) it.followersTotal?.plus(1) else it.followersTotal
+                        )
+                    }
+                    toastManager.showToast(
+                        ToastType.SUCCESS,
+                        if (accept) R.string.follow_request_accepted_toast else R.string.follow_request_declined_toast,
+                        user.name
+                    )
                 }
                 is Result.Error -> toastManager.showResultError(result)
             }

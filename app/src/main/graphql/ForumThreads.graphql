@@ -19,7 +19,7 @@ query GetForumThreads(
     ) {
       id
       title
-      body(asHtml: true)
+      body(asHtml: true, htmlVersion: 2)
       replyCount
       viewCount
       likeCount
@@ -34,6 +34,8 @@ query GetForumThreads(
         id
         isBlocked
         name
+        donatorTier
+        donatorBadge
         avatar {
           large
         }
@@ -51,6 +53,9 @@ query GetForumThreads(
       mediaCategories {
         title {
           romaji
+          english
+          native
+          userPreferred
         }
         coverImage {
           medium

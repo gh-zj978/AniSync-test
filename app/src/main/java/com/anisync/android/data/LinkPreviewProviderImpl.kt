@@ -5,18 +5,22 @@ import com.anisync.android.GetUserPreviewQuery
 import com.anisync.android.data.local.dao.MediaDetailsDao
 import com.anisync.android.domain.LinkPreview
 import com.anisync.android.domain.LinkPreviewProvider
+import com.anisync.android.domain.TitleSet
 import com.anisync.android.domain.parser.LinkPreviewKey
 import com.anisync.android.domain.parser.RichTextBlock
 import com.apollographql.apollo.ApolloClient
 import com.apollographql.apollo.api.Optional
+import dagger.Lazy
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class LinkPreviewProviderImpl @Inject constructor(
-    private val mediaDetailsDao: MediaDetailsDao,
-    private val apolloClient: ApolloClient
+    private val mediaDetailsDaoLazy: Lazy<MediaDetailsDao>,
+    private val apolloClientLazy: Lazy<ApolloClient>
 ) : LinkPreviewProvider {
+    private val mediaDetailsDao: MediaDetailsDao get() = mediaDetailsDaoLazy.get()
+    private val apolloClient: ApolloClient get() = apolloClientLazy.get()
 
     override suspend fun getPreviews(
         links: List<RichTextBlock.AnilistLink>
@@ -39,8 +43,11 @@ class LinkPreviewProviderImpl @Inject constructor(
                 result[link.previewKey] = LinkPreview(
                     title = entity.titleUserPreferred,
                     imageUrl = entity.coverUrl,
+                    titles = TitleSet(entity.titleRomaji, entity.titleEnglish, entity.titleNative, entity.titleUserPreferred),
                     coverColor = entity.coverColor,
-                    subtitle = buildMediaSubtitle(entity.format, entity.seasonYear ?: entity.year)
+                    subtitle = buildMediaSubtitle(entity.format, entity.seasonYear ?: entity.year),
+                    bannerUrl = entity.bannerUrl,
+                    bannerKnown = true
                 )
             } else {
                 uncachedMediaIds.add(link.id)
@@ -68,7 +75,10 @@ class LinkPreviewProviderImpl @Inject constructor(
                     GetLinkPreviewsQuery(
                         mediaIds = Optional.presentIfNotNull(uncachedMediaIds.takeIf { it.isNotEmpty() }),
                         characterIds = Optional.presentIfNotNull(characterIds.takeIf { it.isNotEmpty() }),
-                        staffIds = Optional.presentIfNotNull(staffIds.takeIf { it.isNotEmpty() })
+                        staffIds = Optional.presentIfNotNull(staffIds.takeIf { it.isNotEmpty() }),
+                        wantMedia = uncachedMediaIds.isNotEmpty(),
+                        wantCharacters = characterIds.isNotEmpty(),
+                        wantStaff = staffIds.isNotEmpty()
                     )
                 ).execute()
 
@@ -78,8 +88,11 @@ class LinkPreviewProviderImpl @Inject constructor(
                     result[LinkPreviewKey(type, id)] = LinkPreview(
                         title = media.title?.userPreferred ?: return@forEach,
                         imageUrl = media.coverImage?.large,
+                        titles = TitleSet(media.title.romaji, media.title.english, media.title.native, media.title.userPreferred),
                         coverColor = media.coverImage?.color,
-                        subtitle = buildMediaSubtitle(media.format?.rawValue, media.seasonYear)
+                        subtitle = buildMediaSubtitle(media.format?.rawValue, media.seasonYear),
+                        bannerUrl = media.bannerImage,
+                        bannerKnown = true
                     )
                 }
 
@@ -87,7 +100,9 @@ class LinkPreviewProviderImpl @Inject constructor(
                     val id = character.id
                     result[LinkPreviewKey("character", id)] = LinkPreview(
                         title = character.name?.userPreferred ?: return@forEach,
-                        imageUrl = character.image?.large
+                        imageUrl = character.image?.large,
+                        fullName = character.name.full,
+                        nativeName = character.name.native
                     )
                 }
 
@@ -95,7 +110,9 @@ class LinkPreviewProviderImpl @Inject constructor(
                     val id = staff.id
                     result[LinkPreviewKey("staff", id)] = LinkPreview(
                         title = staff.name?.userPreferred ?: return@forEach,
-                        imageUrl = staff.image?.large
+                        imageUrl = staff.image?.large,
+                        fullName = staff.name.full,
+                        nativeName = staff.name.native
                     )
                 }
 

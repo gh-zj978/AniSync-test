@@ -48,7 +48,11 @@ import com.anisync.android.domain.UserActivity
 import com.anisync.android.domain.url
 import com.anisync.android.presentation.components.UserAvatar
 import com.anisync.android.presentation.components.formatRelativeTimeSeconds
+import com.anisync.android.presentation.details.offerAsHandoff
+import com.anisync.android.presentation.navigation.morphCard
+import com.anisync.android.presentation.util.LocalTitleLanguage
 import com.anisync.android.presentation.util.selectedPaneItem
+import com.anisync.android.util.getMediaTitle
 
 /**
  * A list update as a row rather than a post.
@@ -73,7 +77,8 @@ internal fun ActivityListCard(
     onLastReplyClick: (activityId: Int, replyId: Int) -> Unit = { _, _ -> },
     onLikeClick: (() -> Unit)? = null,
     onSubscribeClick: (() -> Unit)? = null,
-    onDeleteClick: (() -> Unit)? = null
+    onDeleteClick: (() -> Unit)? = null,
+    morphKey: String? = null
 ) {
     val shape = RoundedCornerShape(16.dp)
 
@@ -81,7 +86,8 @@ internal fun ActivityListCard(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .selectedPaneItem(selected, shape),
+            .selectedPaneItem(selected, shape)
+            .morphCard(morphKey, shape),
         shape = shape,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -102,7 +108,7 @@ internal fun ActivityListCard(
                         ActivityAuthorLine(activity = activity, onUserClick = onUserClick)
                     }
                     Text(
-                        text = activity.mediaTitle,
+                        text = activity.getMediaTitle(LocalTitleLanguage.current),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -161,20 +167,28 @@ internal fun ActivityListCard(
 
 @Composable
 private fun ActivityCover(activity: UserActivity, onMediaClick: (Int) -> Unit) {
+    val mediaTitle = activity.getMediaTitle(LocalTitleLanguage.current)
     val coverModifier = Modifier
         .width(70.dp)
         .aspectRatio(0.7f)
         .clip(RoundedCornerShape(12.dp))
         .let { base ->
             val mediaId = activity.mediaId
-            if (mediaId != null) base.clickable { onMediaClick(mediaId) } else base
+            if (mediaId != null) {
+                base.clickable {
+                    activity.offerAsHandoff(mediaTitle)
+                    onMediaClick(mediaId)
+                }
+            } else {
+                base
+            }
         }
         .background(MaterialTheme.colorScheme.surfaceVariant)
 
     if (activity.mediaCoverUrl != null) {
         AsyncImage(
             model = activity.mediaCover.url() ?: activity.mediaCoverUrl,
-            contentDescription = activity.mediaTitle,
+            contentDescription = mediaTitle,
             modifier = coverModifier.border(
                 width = 1.dp,
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
@@ -185,7 +199,7 @@ private fun ActivityCover(activity: UserActivity, onMediaClick: (Int) -> Unit) {
     } else {
         Box(modifier = coverModifier, contentAlignment = Alignment.Center) {
             Text(
-                text = activity.mediaTitle.take(2).ifBlank { "??" }.uppercase(),
+                text = mediaTitle.take(2).ifBlank { "??" }.uppercase(),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -48,13 +48,19 @@ import com.anisync.android.R
 import com.anisync.android.domain.CharacterInfo
 import com.anisync.android.domain.StaffInfo
 import com.anisync.android.domain.VoiceActor
-import com.anisync.android.type.CharacterSort
-import com.anisync.android.type.StaffSort
 import com.anisync.android.presentation.components.AppCircularProgressIndicator
 import com.anisync.android.presentation.details.components.CharacterItem
+import com.anisync.android.presentation.details.components.RoleText
 import com.anisync.android.presentation.details.components.StaffItem
+import com.anisync.android.presentation.navigation.MorphSource
+import com.anisync.android.presentation.navigation.Morphs
+import com.anisync.android.presentation.navigation.coverFlight
+import com.anisync.android.presentation.navigation.morphCard
+import com.anisync.android.presentation.navigation.rememberMorphSource
 import com.anisync.android.presentation.util.TransitionKeys
 import com.anisync.android.presentation.util.bouncyClickable
+import com.anisync.android.type.CharacterSort
+import com.anisync.android.type.StaffSort
 import com.anisync.android.ui.theme.emphasis
 
 /** Grid vs. list layout for the Characters / Staff tabs. */
@@ -115,12 +121,13 @@ fun List<CharacterInfo>.applyCharacterRole(role: CharacterRoleFilter): List<Char
 
 /**
  * Distinct voice-actor languages across the loaded cast, Japanese first then alphabetical —
- * drives the Characters language picker. Empty for manga / casts with no VAs (hides the chip).
+ * drives the Characters language picker. A dub group is its own choice, "English (Netflix)", as on
+ * the website. Empty for manga / casts with no VAs (hides the chip).
  */
 fun availableVoiceActorLanguages(characters: List<CharacterInfo>): List<String> {
     val languages = characters
         .flatMap { it.voiceActors }
-        .mapNotNull { it.language?.takeIf { lang -> lang.isNotBlank() } }
+        .mapNotNull { it.languageKey }
         .distinct()
     return languages.sortedWith(
         compareByDescending<String> { it.equals("Japanese", ignoreCase = true) }
@@ -131,9 +138,12 @@ fun availableVoiceActorLanguages(characters: List<CharacterInfo>): List<String> 
 /** The voice actor for [language], or the first VA when no language is selected/matches. */
 fun CharacterInfo.voiceActorFor(language: String?): VoiceActor? {
     if (voiceActors.isEmpty()) return null
-    return language?.let { lang -> voiceActors.firstOrNull { it.language.equals(lang, ignoreCase = true) } }
+    return language?.let { lang -> voiceActors.firstOrNull { it.languageKey.equals(lang, ignoreCase = true) } }
         ?: voiceActors.first()
 }
+
+/** A dub's name for the character when the role shown has one, the website switches it the same way. */
+internal fun CharacterInfo.nameFor(voiceActor: VoiceActor?): String = voiceActor?.characterName ?: nameUserPreferred
 
 // ---- LazyListScope emitters (the tab body lives in the shared details LazyColumn) ----
 
@@ -173,14 +183,21 @@ fun LazyListScope.castTabContent(
                     row.forEach { (index, character) ->
                         val voiceActor = character.voiceActorFor(language)
                         Box(modifier = Modifier.weight(1f)) {
+                            val first = firstCharacterRow[character.id] == index
+                            val morph = rememberMorphSource(Morphs.CHARACTER, character.id, CastSource, enabled = first)
                             CastGridCard(
                                 character = character,
                                 voiceActor = voiceActor,
-                                onClick = { onCharacterClick(character.id) },
+                                onClick = {
+                                    character.offerAsHandoff()
+                                    morph?.offer()
+                                    onCharacterClick(character.id)
+                                },
+                                morph = morph,
                                 onVoiceActorClick = onVoiceActorClick,
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
-                                characterImageShared = firstCharacterRow[character.id] == index,
+                                characterImageShared = first,
                                 voiceActorImageShared =
                                     voiceActor != null && firstVoiceActorRow[voiceActor.id] == index
                             )
@@ -198,14 +215,21 @@ fun LazyListScope.castTabContent(
             ) { i ->
                 val character = characters[i]
                 val voiceActor = character.voiceActorFor(language)
+                val first = firstCharacterRow[character.id] == i
+                val morph = rememberMorphSource(Morphs.CHARACTER, character.id, CastSource, enabled = first)
                 CastListCard(
                     character = character,
                     voiceActor = voiceActor,
-                    onClick = { onCharacterClick(character.id) },
+                    onClick = {
+                        character.offerAsHandoff()
+                        morph?.offer()
+                        onCharacterClick(character.id)
+                    },
+                    morph = morph,
                     onVoiceActorClick = onVoiceActorClick,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
-                    characterImageShared = firstCharacterRow[character.id] == i,
+                    characterImageShared = first,
                     voiceActorImageShared =
                         voiceActor != null && firstVoiceActorRow[voiceActor.id] == i,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -251,13 +275,19 @@ fun LazyListScope.staffTabContent(
                 PeopleGridRow {
                     row.forEach { (index, member) ->
                         val shared = firstStaffRow[member.id] == index
+                        val morph = rememberMorphSource(Morphs.STAFF, member.id, StaffSource, enabled = shared)
                         Box(modifier = Modifier.weight(1f)) {
                             StaffItem(
                                 staff = member,
-                                onClick = { onStaffClick(member.id) },
+                                onClick = {
+                                    member.offerAsHandoff()
+                                    morph?.offer()
+                                    onStaffClick(member.id)
+                                },
                                 fillCell = true,
                                 sharedTransitionScope = sharedTransitionScope.takeIf { shared },
-                                animatedVisibilityScope = animatedVisibilityScope
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                morphKey = morph?.key
                             )
                         }
                     }
@@ -271,11 +301,17 @@ fun LazyListScope.staffTabContent(
                 count = staff.size,
                 key = { i -> "staff_list_${staff[i].id}_${staff[i].role}" }
             ) { i ->
+                val first = firstStaffRow[staff[i].id] == i
+                val morph = rememberMorphSource(Morphs.STAFF, staff[i].id, StaffSource, enabled = first)
                 StaffListCard(
                     staff = staff[i],
-                    onClick = { onStaffClick(staff[i].id) },
-                    sharedTransitionScope =
-                        sharedTransitionScope.takeIf { firstStaffRow[staff[i].id] == i },
+                    onClick = {
+                        staff[i].offerAsHandoff()
+                        morph?.offer()
+                        onStaffClick(staff[i].id)
+                    },
+                    morph = morph,
+                    sharedTransitionScope = sharedTransitionScope.takeIf { first },
                     animatedVisibilityScope = animatedVisibilityScope,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
@@ -468,27 +504,20 @@ private fun CastGridCard(
     sharedTransitionScope: SharedTransitionScope?,
     animatedVisibilityScope: AnimatedVisibilityScope?,
     modifier: Modifier = Modifier,
+    morph: MorphSource? = null,
     characterImageShared: Boolean = true,
     voiceActorImageShared: Boolean = true
 ) {
     val imageShape = RoundedCornerShape(16.dp)
-    Column(modifier = modifier) {
+    Column(modifier = modifier.morphCard(morph?.key, imageShape)) {
         Box {
             val imageBase = if (characterImageShared && sharedTransitionScope != null && animatedVisibilityScope != null) {
-                with(sharedTransitionScope) {
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(PORTRAIT_ASPECT)
-                        .sharedBounds(
-                            sharedContentState = rememberSharedContentState(
-                                key = TransitionKeys.characterImage(character.id)
-                            ),
-                            animatedVisibilityScope = animatedVisibilityScope,
-                            clipInOverlayDuringTransition = OverlayClip(imageShape)
-                        )
-                        .clip(imageShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                }
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(PORTRAIT_ASPECT)
+                    .coverFlight(TransitionKeys.characterImage(character.id), sharedTransitionScope, animatedVisibilityScope, imageShape)
+                    .clip(imageShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
             } else {
                 Modifier
                     .fillMaxWidth()
@@ -507,15 +536,7 @@ private fun CastGridCard(
                 // into the staff details hero, matching the character image treatment.
                 val vaShared =
                     if (voiceActorImageShared && sharedTransitionScope != null && animatedVisibilityScope != null) {
-                        with(sharedTransitionScope) {
-                            Modifier.sharedBounds(
-                                sharedContentState = rememberSharedContentState(
-                                    key = TransitionKeys.staffImage(voiceActor.id)
-                                ),
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                clipInOverlayDuringTransition = OverlayClip(CircleShape)
-                            )
-                        }
+                        Modifier.coverFlight(TransitionKeys.staffImage(voiceActor.id), sharedTransitionScope, animatedVisibilityScope, CircleShape)
                     } else {
                         Modifier
                     }
@@ -530,13 +551,16 @@ private fun CastGridCard(
                         .then(vaShared)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surface)
-                        .bouncyClickable(onClick = { onVoiceActorClick(voiceActor.id) })
+                        .bouncyClickable(onClick = {
+                            voiceActor.offerAsHandoff()
+                            onVoiceActorClick(voiceActor.id)
+                        })
                 )
             }
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = character.nameUserPreferred,
+            text = character.nameFor(voiceActor),
             style = MaterialTheme.typography.labelMedium.emphasis(),
             color = MaterialTheme.colorScheme.primary,
             maxLines = 2,
@@ -560,6 +584,7 @@ internal fun CastListCard(
     sharedTransitionScope: SharedTransitionScope?,
     animatedVisibilityScope: AnimatedVisibilityScope?,
     modifier: Modifier = Modifier,
+    morph: MorphSource? = null,
     characterImageShared: Boolean = true,
     voiceActorImageShared: Boolean = true
 ) {
@@ -571,6 +596,7 @@ internal fun CastListCard(
         modifier = modifier
             .fillMaxWidth()
             .bouncyClickable(onClick = onClick, clipShape = cardShape)
+            .morphCard(morph?.key, cardShape)
     ) {
         Row(
             modifier = Modifier
@@ -589,7 +615,7 @@ internal fun CastListCard(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = character.nameUserPreferred,
+                    text = character.nameFor(voiceActor),
                     style = MaterialTheme.typography.titleSmall.emphasis(),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
@@ -619,7 +645,7 @@ internal fun CastListCard(
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End
                     )
-                    voiceActor.language?.let {
+                    voiceActor.languageKey?.let {
                         Text(
                             text = it,
                             style = MaterialTheme.typography.labelSmall,
@@ -638,7 +664,10 @@ internal fun CastListCard(
                     animatedVisibilityScope = animatedVisibilityScope,
                     contentDescription = voiceActor.nameUserPreferred,
                     modifier = Modifier.bouncyClickable(
-                        onClick = { onVoiceActorClick(voiceActor.id) },
+                        onClick = {
+                            voiceActor.offerAsHandoff()
+                            onVoiceActorClick(voiceActor.id)
+                        },
                         clipShape = thumbShape
                     )
                 )
@@ -654,7 +683,8 @@ internal fun StaffListCard(
     onClick: () -> Unit,
     sharedTransitionScope: SharedTransitionScope?,
     animatedVisibilityScope: AnimatedVisibilityScope?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    morph: MorphSource? = null
 ) {
     val cardShape = RoundedCornerShape(14.dp)
     val thumbShape = RoundedCornerShape(10.dp)
@@ -665,6 +695,7 @@ internal fun StaffListCard(
         modifier = modifier
             .fillMaxWidth()
             .bouncyClickable(onClick = onClick, clipShape = cardShape)
+            .morphCard(morph?.key, cardShape)
     ) {
         Row(
             modifier = Modifier
@@ -690,12 +721,11 @@ internal fun StaffListCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 if (roleText.isNotEmpty()) {
-                    Text(
+                    RoleText(
                         text = roleText,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2
                     )
                 }
             }
@@ -715,18 +745,12 @@ private fun PersonThumb(
     modifier: Modifier = Modifier
 ) {
     val base = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
-        with(sharedTransitionScope) {
-            Modifier
-                .width(56.dp)
-                .aspectRatio(PORTRAIT_ASPECT)
-                .sharedBounds(
-                    sharedContentState = rememberSharedContentState(key = transitionKey),
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    clipInOverlayDuringTransition = OverlayClip(shape)
-                )
-                .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-        }
+        Modifier
+            .width(56.dp)
+            .aspectRatio(PORTRAIT_ASPECT)
+            .coverFlight(transitionKey, sharedTransitionScope, animatedVisibilityScope, shape)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
     } else {
         Modifier
             .width(56.dp)
@@ -741,3 +765,9 @@ private fun PersonThumb(
         modifier = base.then(modifier)
     )
 }
+
+/** The source a title page's cast rows open characters from, see [Morphs]. */
+private const val CastSource = "cast"
+
+/** The source a title page's staff rows open staff pages from, see [Morphs]. */
+private const val StaffSource = "staff_tab"

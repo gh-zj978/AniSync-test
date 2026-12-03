@@ -26,11 +26,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.then
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hintText
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.anisync.android.domain.ContentLimits
@@ -100,7 +104,7 @@ fun RichTextInputSheet(
     val bodyState = rememberSaveable(prefillBody, saver = TextFieldState.Saver) {
         TextFieldState(prefillBody.orEmpty())
     }
-    val maxLengthTransform = remember(maxLength) { MaxLengthInputTransformation(maxLength) }
+    val inputTransform = remember(maxLength) { DecodePastedUrlsTransformation.then(MaxLengthInputTransformation(maxLength)) }
     var isPreviewMode by rememberSaveable { mutableStateOf(false) }
     val canSubmit = isSubmitEnabled(bodyState.text.toString()) && !isSubmitting
     val focusRequester = remember { FocusRequester() }
@@ -258,12 +262,13 @@ fun RichTextInputSheet(
                                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                         lineLimits = TextFieldLineLimits.MultiLine(minLines, maxLines),
-                                        inputTransformation = maxLengthTransform,
+                                        inputTransformation = inputTransform,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             // Weighted so the counter is measured first and keeps its row
                                             // when the keyboard leaves little height.
                                             .weight(1f, fill = fullScreen)
+                                            .semantics { hintText = placeholder }
                                             .padding(
                                                 start = 16.dp,
                                                 top = 16.dp,
@@ -275,7 +280,9 @@ fun RichTextInputSheet(
                                                 Text(
                                                     text = placeholder,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    style = MaterialTheme.typography.bodyLarge
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    // The field carries it as its hint, so TalkBack reads one edit box.
+                                                    modifier = Modifier.clearAndSetSemantics { }
                                                 )
                                             }
                                             innerTextField()

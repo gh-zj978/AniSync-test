@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Settings
 import com.anisync.android.presentation.components.AppCircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,15 +46,16 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.anisync.android.R
+import com.anisync.android.domain.FollowRequestNotification
 import com.anisync.android.domain.NotificationFilter
 import com.anisync.android.presentation.components.CollapsingTopBarScaffold
 import com.anisync.android.presentation.components.AppPullToRefreshBox
 import com.anisync.android.presentation.components.EmptyStateConfigs
+import com.anisync.android.presentation.components.IconTooltip
 import com.anisync.android.presentation.components.alert.rememberRateLimitedRefresh
 import com.anisync.android.presentation.components.ErrorState
 import com.anisync.android.presentation.notifications.components.NotificationGroupCard
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationsScreen(
     onBackClick: () -> Unit,
@@ -100,7 +100,12 @@ fun NotificationsScreen(
             onCharacterClick = onCharacterClick,
             selectedTarget = selectedTarget,
             isUnread = entry.isUnread,
-            onOpened = { viewModel.onAction(NotificationsAction.MarkRead(entry.key)) }
+            onOpened = { viewModel.onAction(NotificationsAction.MarkRead(entry.key)) },
+            onAnswerFollowRequest = { userId, accept ->
+                viewModel.onAction(NotificationsAction.AnswerFollowRequest(userId, accept))
+            },
+            isAnsweringFollowRequest = (entry.representative as? FollowRequestNotification)
+                ?.user?.id in uiState.answeringFollowRequests
         )
     }
 
@@ -109,13 +114,14 @@ fun NotificationsScreen(
         onBackClick = onBackClick,
         modifier = modifier,
         scrollableState = listState,
-        enableEnterAnimation = true,
         actions = {
-            IconButton(onClick = onSettingsClick) {
-                Icon(
-                    imageVector = Icons.Outlined.Settings,
-                    contentDescription = stringResource(R.string.settings_notifications)
-                )
+            IconTooltip(stringResource(R.string.settings_notifications)) {
+                IconButton(onClick = onSettingsClick) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = stringResource(R.string.settings_notifications)
+                    )
+                }
             }
         },
         titleTrailing = if (newEntries.isNotEmpty()) {

@@ -1,5 +1,6 @@
 package com.anisync.android.presentation.profile.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Flag
@@ -65,6 +68,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -85,7 +89,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
+import coil3.compose.rememberAsyncImagePainter
 import com.anisync.android.R
 import com.anisync.android.data.WhatsNewItem
 import com.anisync.android.domain.UserProfile
@@ -100,6 +104,7 @@ import com.anisync.android.presentation.components.menu.Menu
 import com.anisync.android.presentation.components.menu.MenuScope
 import com.anisync.android.presentation.components.navigation.BackTrailButton
 import com.anisync.android.presentation.components.rememberActiveWhatsNew
+import com.anisync.android.presentation.profile.FollowButton
 import com.anisync.android.presentation.profile.ProfileSocialTab
 import com.anisync.android.presentation.util.copyOnLongPress
 import com.anisync.android.presentation.util.formatMonthYear
@@ -139,7 +144,9 @@ fun ProfileBannerSurface(
     /** The controls' row, which keeps them as far from its sides as from its top. */
     chromeHeight: Dp = 72.dp,
     /** False for a card that does not reach the status bar, which has no system icons to carry. */
-    statusScrim: Boolean = true
+    statusScrim: Boolean = true,
+    /** Shared with another copy of this banner, so both draw from one request. */
+    painter: Painter? = null
 ) {
     Box(
         modifier = modifier
@@ -149,8 +156,8 @@ fun ProfileBannerSurface(
             .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
         if (profile.bannerUrl != null) {
-            AsyncImage(
-                model = profile.bannerUrl,
+            Image(
+                painter = painter ?: rememberAsyncImagePainter(profile.bannerUrl, contentScale = ContentScale.Crop),
                 contentDescription = stringResource(R.string.content_description_cover, profile.name),
                 contentScale = ContentScale.Crop,
                 // Anchor the crop to the top so the banner shows from above — banners often carry the
@@ -428,19 +435,21 @@ private fun ProfileIdentityDetails(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val level = remember(profile.animeCount, profile.mangaCount) {
-                (profile.animeCount + profile.mangaCount) / 10
-            }
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = CircleShape
-            ) {
-                Text(
-                    text = stringResource(R.string.profile_level, level),
-                    style = MaterialTheme.typography.labelLarge.emphasis(),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
+            if (!profile.isLocked) {
+                val level = remember(profile.animeCount, profile.mangaCount) {
+                    (profile.animeCount + profile.mangaCount) / 10
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = CircleShape
+                ) {
+                    Text(
+                        text = stringResource(R.string.profile_level, level),
+                        style = MaterialTheme.typography.labelLarge.emphasis(),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
             }
 
             DonatorBadge(
@@ -509,6 +518,7 @@ private fun ProfileIdentityDetails(
             )
         }
 
+        if (profile.isLocked) return@Column
         Spacer(modifier = Modifier.height(12.dp))
         ProfileMetricStrip(
             animeCount = profile.animeCount,
@@ -737,14 +747,16 @@ private fun ProfileMetricTile(
 @Composable
 fun ProfileActionButtons(
     isOwnProfile: Boolean,
-    isFollowing: Boolean,
+    followButton: FollowButton,
     isFollowLoading: Boolean,
     onFollowClick: () -> Unit,
     onMessageClick: () -> Unit,
     onEditProfileClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     unreadNotificationCount: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** False on a locked profile, which hides the activity a message is posted to. */
+    canMessage: Boolean = true
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -755,17 +767,18 @@ fun ProfileActionButtons(
             FilledTonalButton(onClick = onEditProfileClick, contentPadding = LabelledButtonPadding) {
                 ButtonContent(Icons.Default.Edit, stringResource(R.string.profile_edit))
             }
-            OutlinedIconButton(onClick = onNotificationsClick) {
-                NotificationsIcon(unreadNotificationCount)
-            }
+            NotificationsActionButton(
+                unreadNotificationCount = unreadNotificationCount,
+                onClick = onNotificationsClick
+            )
         } else {
-            if (isFollowing) {
+            if (followButton.isSettled) {
                 FilledTonalButton(
                     onClick = onFollowClick,
                     enabled = !isFollowLoading,
                     contentPadding = LabelledButtonPadding
                 ) {
-                    ButtonContent(Icons.Default.Check, stringResource(R.string.profile_following))
+                    ButtonContent(followButton.icon, stringResource(followButton.labelRes))
                 }
             } else {
                 Button(
@@ -773,29 +786,74 @@ fun ProfileActionButtons(
                     enabled = !isFollowLoading,
                     contentPadding = LabelledButtonPadding
                 ) {
-                    ButtonContent(Icons.Default.PersonAdd, stringResource(R.string.profile_follow))
+                    ButtonContent(followButton.icon, stringResource(followButton.labelRes))
                 }
             }
-            FilledTonalButton(onClick = onMessageClick, contentPadding = LabelledButtonPadding) {
-                ButtonContent(Icons.Default.Mail, stringResource(R.string.profile_message))
+            if (canMessage) {
+                FilledTonalButton(onClick = onMessageClick, contentPadding = LabelledButtonPadding) {
+                    ButtonContent(Icons.Default.Mail, stringResource(R.string.profile_message))
+                }
             }
         }
     }
 }
 
-/** The bell with the unread count on it, which TalkBack reads out with the button. */
+/** Following and a pending request are states the viewer is in, the other two are offers. */
+private val FollowButton.isSettled: Boolean
+    get() = this == FollowButton.FOLLOWING || this == FollowButton.REQUESTED
+
+private val FollowButton.icon: ImageVector
+    get() = when (this) {
+        FollowButton.FOLLOWING -> Icons.Default.Check
+        FollowButton.REQUESTED -> Icons.Default.Schedule
+        FollowButton.REQUEST, FollowButton.FOLLOW -> Icons.Default.PersonAdd
+    }
+
+private val FollowButton.labelRes: Int
+    get() = when (this) {
+        FollowButton.FOLLOWING -> R.string.profile_following
+        FollowButton.REQUESTED -> R.string.profile_follow_requested
+        FollowButton.REQUEST -> R.string.profile_request_follow
+        FollowButton.FOLLOW -> R.string.profile_follow
+    }
+
+/**
+ * The bell button with its unread badge placed outside the circular clip so multi-digit counts
+ * ("10", "999+") never get cropped by the button outline.
+ */
 @Composable
-private fun NotificationsIcon(unreadNotificationCount: Int) {
+private fun NotificationsActionButton(
+    unreadNotificationCount: Int,
+    onClick: () -> Unit
+) {
     if (unreadNotificationCount > 0) {
-        BadgedBox(badge = { Badge { Text(formatBadgeCount(unreadNotificationCount)) } }) {
-            Icon(
-                imageVector = Icons.Outlined.Notifications,
-                contentDescription = stringResource(R.string.notifications_open) + ", " +
-                    unreadCountAccessibilityLabel(unreadNotificationCount)
-            )
+        val label = stringResource(R.string.notifications_open) + ", " +
+            unreadCountAccessibilityLabel(unreadNotificationCount)
+        BadgedBox(
+            badge = {
+                Badge(
+                    modifier = Modifier
+                        .offset(x = (-6).dp, y = 6.dp)
+                        .semantics { contentDescription = "" }
+                ) {
+                    Text(formatBadgeCount(unreadNotificationCount))
+                }
+            }
+        ) {
+            OutlinedIconButton(onClick = onClick) {
+                Icon(
+                    imageVector = Icons.Outlined.Notifications,
+                    contentDescription = label
+                )
+            }
         }
     } else {
-        Icon(Icons.Outlined.Notifications, contentDescription = stringResource(R.string.notifications_open))
+        OutlinedIconButton(onClick = onClick) {
+            Icon(
+                imageVector = Icons.Outlined.Notifications,
+                contentDescription = stringResource(R.string.notifications_open)
+            )
+        }
     }
 }
 
@@ -1000,7 +1058,7 @@ internal fun ProfileVisitBar(
     name: String,
     avatarUrl: String?,
     onBackClick: (() -> Unit)?,
-    isFollowing: Boolean,
+    followButton: FollowButton,
     isFollowLoading: Boolean,
     onFollowClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -1035,8 +1093,8 @@ internal fun ProfileVisitBar(
             contentPadding = LabelledButtonPadding
         ) {
             ButtonContent(
-                icon = if (isFollowing) Icons.Default.Check else Icons.Default.PersonAdd,
-                text = stringResource(if (isFollowing) R.string.profile_following else R.string.profile_follow)
+                icon = followButton.icon,
+                text = stringResource(followButton.labelRes)
             )
         }
         ProfileMenuButton(

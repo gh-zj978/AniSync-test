@@ -42,7 +42,10 @@ import com.anisync.android.domain.UserActivity
 import com.anisync.android.domain.url
 import com.anisync.android.presentation.components.UserAvatar
 import com.anisync.android.presentation.components.formatRelativeTimeSeconds
+import com.anisync.android.presentation.details.offerAsHandoff
+import com.anisync.android.presentation.util.LocalTitleLanguage
 import com.anisync.android.presentation.util.pluralStringResourceOrDefault
+import com.anisync.android.util.getMediaTitle
 import kotlinx.collections.immutable.ImmutableList
 
 /**
@@ -141,7 +144,7 @@ private fun GroupedUpdateRow(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = activity.mediaTitle,
+                text = activity.getMediaTitle(LocalTitleLanguage.current),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -182,20 +185,28 @@ private fun GroupedUpdateRow(
 
 @Composable
 private fun GroupedCover(activity: UserActivity, onMediaClick: (Int) -> Unit) {
+    val mediaTitle = activity.getMediaTitle(LocalTitleLanguage.current)
     val coverModifier = Modifier
         .width(40.dp)
         .aspectRatio(0.71f)
         .clip(RoundedCornerShape(8.dp))
         .let { base ->
             val mediaId = activity.mediaId
-            if (mediaId != null) base.clickable { onMediaClick(mediaId) } else base
+            if (mediaId != null) {
+                base.clickable {
+                    activity.offerAsHandoff(mediaTitle)
+                    onMediaClick(mediaId)
+                }
+            } else {
+                base
+            }
         }
         .background(MaterialTheme.colorScheme.surfaceVariant)
 
     if (activity.mediaCoverUrl != null) {
         AsyncImage(
             model = activity.mediaCover.url() ?: activity.mediaCoverUrl,
-            contentDescription = activity.mediaTitle,
+            contentDescription = mediaTitle,
             modifier = coverModifier.border(
                 width = 1.dp,
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
@@ -206,7 +217,7 @@ private fun GroupedCover(activity: UserActivity, onMediaClick: (Int) -> Unit) {
     } else {
         Box(modifier = coverModifier, contentAlignment = Alignment.Center) {
             Text(
-                text = activity.mediaTitle.take(2).ifBlank { "??" }.uppercase(),
+                text = mediaTitle.take(2).ifBlank { "??" }.uppercase(),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Black,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

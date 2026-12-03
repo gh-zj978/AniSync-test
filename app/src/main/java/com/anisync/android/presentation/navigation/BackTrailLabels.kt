@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.RateReview
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Storage
@@ -44,6 +45,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph
 import androidx.navigation.toRoute
 import com.anisync.android.R
+import com.anisync.android.domain.MainTab
 import com.anisync.android.presentation.forum.forumCategoryTabs
 import com.anisync.android.presentation.util.formatAndYear
 import com.anisync.android.type.MediaFormat
@@ -85,9 +87,24 @@ private const val KEY_KIND = "back_trail_kind"
 private const val KEY_FORMAT = "back_trail_format"
 private const val KEY_YEAR = "back_trail_year"
 
-internal fun NavDestination.isMainTab(): Boolean =
-    hasRoute<Library>() || hasRoute<Discover>() || hasRoute<Feed>() || hasRoute<Forum>() ||
-        hasRoute<Profile>()
+/** Which of the five pages of the bottom bar this is, in their order, or null. */
+fun NavDestination.mainTab(): MainTab? = when {
+    hasRoute<Library>() -> MainTab.LIBRARY
+    hasRoute<Discover>() -> MainTab.DISCOVER
+    hasRoute<Feed>() -> MainTab.FEED
+    hasRoute<Forum>() -> MainTab.FORUM
+    hasRoute<Profile>() -> MainTab.PROFILE
+    else -> null
+}
+
+/** The five pages of the bottom bar. */
+fun NavDestination.isMainTab(): Boolean = mainTab() != null
+
+/** Which of the navigation rail destinations this is, including Settings on wide screens. */
+fun NavDestination.railTab(): MainTab? = mainTab() ?: if (hasRoute<Settings>()) MainTab.SETTINGS else null
+
+/** Any top-level destination shown in the navigation rail on wide screens. */
+fun NavDestination.isRailTab(): Boolean = railTab() != null
 
 /** Editors leave the trail out: their back means discard, and nothing navigates on from them. */
 private fun NavDestination.isEditor(): Boolean =
@@ -142,6 +159,7 @@ internal fun NavBackStackEntry.tabRow(): TrailRow {
         destination.hasRoute<Feed>() -> TrailRow(Icons.Outlined.DynamicFeed, stringResource(R.string.nav_feed))
         destination.hasRoute<Forum>() -> TrailRow(Icons.Outlined.Forum, stringResource(R.string.nav_forum))
         destination.hasRoute<Profile>() -> TrailRow(Icons.Outlined.Person, stringResource(R.string.nav_profile))
+        destination.hasRoute<Settings>() -> TrailRow(Icons.Outlined.Settings, stringResource(R.string.settings))
         else -> TrailRow(Icons.Outlined.VideoLibrary, stringResource(R.string.nav_library))
     }
 }
@@ -218,6 +236,8 @@ private fun screenRow(destination: NavDestination): TrailRow {
         destination.hasRoute<SettingsLookAndFeel>() -> Icons.Outlined.Palette to R.string.settings_look_and_feel
         destination.hasRoute<SettingsLanguage>() -> Icons.Outlined.Translate to R.string.settings_app_language
         destination.hasRoute<SettingsAniList>() -> Icons.Outlined.Tune to R.string.settings_anilist_account
+        destination.hasRoute<SettingsSentFollowRequests>() ->
+            Icons.Outlined.Schedule to R.string.settings_sent_follow_requests
         destination.hasRoute<SettingsNotifications>() ->
             Icons.Outlined.Notifications to R.string.settings_notifications
         destination.hasRoute<SettingsStorage>() -> Icons.Outlined.Storage to R.string.settings_storage

@@ -92,7 +92,8 @@ class LibraryViewModel @Inject constructor(
             isGridView = appSettings.libraryGridView.value,
             sortOption = runCatching { LibrarySort.valueOf(appSettings.librarySortOption.value) }
                 .getOrDefault(LibrarySort.AIRING_SOON),
-            isAscending = appSettings.librarySortAscending.value
+            isAscending = appSettings.librarySortAscending.value,
+            titleLanguage = appSettings.titleLanguage.value
         )
     )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
@@ -219,6 +220,8 @@ class LibraryViewModel @Inject constructor(
                         activeSearchCategory = LIBRARY_ALL_TAB_ID,
                         // Entry ids and filter vocabulary are per media type; neither survives the switch.
                         selectedEntryIds = emptySet(),
+                        // The chips keep their places while the other type loads, without its counts.
+                        tabCounts = emptyMap(),
                         selectionTabId = null,
                         filters = LibraryFilters.None
                     )

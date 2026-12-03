@@ -6,13 +6,8 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -21,32 +16,38 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
-import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -63,6 +64,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,9 +72,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,12 +88,18 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.anisync.android.R
 import com.anisync.android.domain.CoverImage
+import com.anisync.android.domain.PersonHeight
 import com.anisync.android.domain.url
 import com.anisync.android.presentation.components.AppCircularProgressIndicator
 import com.anisync.android.presentation.components.ListIndicator
 import com.anisync.android.presentation.components.ListIndicatorStyle
+import com.anisync.android.presentation.components.SteadyAsyncImage
 import com.anisync.android.presentation.components.menu.Menu
-import com.anisync.android.presentation.util.AppMotion
+import com.anisync.android.presentation.navigation.MorphCardHost
+import com.anisync.android.presentation.navigation.Morphs
+import com.anisync.android.presentation.navigation.coverFlight
+import com.anisync.android.presentation.navigation.coverMorphCard
+import com.anisync.android.presentation.navigation.morphCard
 import com.anisync.android.presentation.util.LocalLibraryStatuses
 import com.anisync.android.presentation.util.TransitionKeys
 import com.anisync.android.presentation.util.copyOnLongPress
@@ -124,6 +134,31 @@ data class PersonFact(
     val tint: Color
 )
 
+/**
+ * Height the way the website writes it, 169.5 cm (5'7") or a range like 150 - 160 cm (4'11" - 5'3"),
+ * and Initial height for someone measured when first introduced.
+ */
+@Composable
+internal fun personHeightFact(height: PersonHeight?, tint: Color): PersonFact? {
+    val (low, high) = height?.ends ?: return null
+    val resources = LocalResources.current
+    val locale = LocalConfiguration.current.locales[0]
+    val numbers = remember(locale) { NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 } }
+    fun span(a: String, b: String) = if (a == b) a else resources.getString(R.string.person_height_range, a, b)
+    val metric = span(numbers.format(low.metric), numbers.format(high.metric))
+    val imperial = if (low.imperial != null && high.imperial != null) span(low.imperial, high.imperial) else null
+    return PersonFact(
+        label = stringResource(if (height.isInitial) R.string.person_attr_initial_height else R.string.person_attr_height),
+        value = if (imperial != null) {
+            stringResource(R.string.person_height_value_imperial, metric, imperial)
+        } else {
+            stringResource(R.string.person_height_value, metric)
+        },
+        icon = Icons.Default.Height,
+        tint = tint
+    )
+}
+
 /** A tab in [PersonTabs]; [count] is shown as a badge when known. */
 @Immutable
 data class PersonTab(val label: String, val count: Int?)
@@ -153,6 +188,8 @@ fun PersonHero(
     backdropCredit: String? = null,
     /** Drawn in the portrait slot instead of [imageUrl]. A studio hands in its cover mark here. */
     imageContent: (@Composable () -> Unit)? = null,
+    /** The meta line and favourites are on their way, so their lines are held as placeholders. */
+    pendingFacts: Boolean = false,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -168,15 +205,7 @@ fun PersonHero(
     val portraitHeight = portraitWidth * 7 / 5
 
     val portraitModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
-        val spatialSpec = AppMotion.rememberSpatialSpec()
-        with(sharedTransitionScope) {
-            Modifier.sharedBounds(
-                sharedContentState = rememberSharedContentState(key = transitionKey),
-                animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> spatialSpec },
-                clipInOverlayDuringTransition = OverlayClip(portraitShape)
-            )
-        }
+        Modifier.coverFlight(transitionKey, sharedTransitionScope, animatedVisibilityScope, portraitShape, header = true)
     } else {
         Modifier
     }
@@ -250,11 +279,8 @@ fun PersonHero(
                 imageContent()
             }
         } else {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(imageUrl)
-                    .crossfade(true)
-                    .build(),
+            SteadyAsyncImage(
+                url = imageUrl,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = portraitSlot
@@ -298,6 +324,13 @@ fun PersonHero(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+            } else if (pendingFacts) {
+                Spacer(Modifier.height(6.dp))
+                PendingLine(width = 140.dp, style = MaterialTheme.typography.labelMedium)
+            }
+            if (favourites == null && pendingFacts) {
+                Spacer(Modifier.height(8.dp))
+                PendingLine(width = 96.dp, style = MaterialTheme.typography.titleSmall)
             }
             if (favourites != null) {
                 Spacer(Modifier.height(8.dp))
@@ -324,6 +357,44 @@ fun PersonHero(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * A line of [style]'s height, shimmering until its text arrives. Measuring an invisible line of the
+ * same style keeps it the height the real text will take, whatever the font's line box is.
+ */
+@Composable
+internal fun PendingLine(width: Dp, style: TextStyle, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.width(width)) {
+        Text(text = " ", style = style, modifier = Modifier.alpha(0f))
+        PlaceholderBlock(Modifier.matchParentSize().padding(vertical = 2.dp))
+    }
+}
+
+/** The facts card and the biography while a person page waits for them. */
+@Composable
+internal fun PersonSidebarPlaceholder(modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        PlaceholderBlock(Modifier.fillMaxWidth().height(132.dp), RoundedCornerShape(16.dp))
+        Spacer(Modifier.height(16.dp))
+        PlaceholderBlock(Modifier.fillMaxWidth().height(FoldedBiographyHeight), RoundedCornerShape(16.dp))
+    }
+}
+
+/**
+ * A folded biography card: 16 dp padding, the 48 dp title row, 8 dp, 100 dp of text, 12 dp and the
+ * 28 dp Read more, then 16 dp. Most people opened from a cast row have one, so the page holds it.
+ */
+private val FoldedBiographyHeight = 228.dp
+
+/** Rows of a person page's list while it loads, each the height of a real row. */
+@Composable
+internal fun PersonRowsPlaceholder(modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        repeat(5) {
+            PlaceholderBlock(Modifier.fillMaxWidth().height(PersonRowHeight), RowShape)
         }
     }
 }
@@ -365,7 +436,7 @@ fun PersonFactsCard(
 @Composable
 private fun PersonFactTile(fact: PersonFact, modifier: Modifier = Modifier) {
     Row(
-        modifier = modifier.height(40.dp),
+        modifier = modifier.heightIn(min = 40.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -391,11 +462,12 @@ private fun PersonFactTile(fact: PersonFact, modifier: Modifier = Modifier) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            // A height range with feet and inches beside it needs the second line.
             Text(
                 text = fact.value,
                 style = MaterialTheme.typography.labelLarge.emphasis(),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -688,7 +760,6 @@ fun PersonSectionLabel(text: String, modifier: Modifier = Modifier) {
  * The screen's tab bar. Both screens carry two tabs and the count belongs on the tab — it is the
  * answer to "is this list worth opening" and the old screens never showed it.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PersonTabs(
     tabs: List<PersonTab>,
@@ -861,25 +932,24 @@ fun AppearanceRow(
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val coverModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
-        val spatialSpec = AppMotion.rememberSpatialSpec()
+        Modifier.coverFlight(TransitionKeys.cover(transitionPrefix, mediaId), sharedTransitionScope, animatedVisibilityScope, ThumbShape)
+    } else {
+        Modifier
+    }
+    val morphModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
-            Modifier.sharedBounds(
-                sharedContentState = rememberSharedContentState(
-                    key = TransitionKeys.cover(transitionPrefix, mediaId)
-                ),
-                animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> spatialSpec },
-                clipInOverlayDuringTransition = OverlayClip(ThumbShape)
-            )
+            coverMorphCard(Morphs.titleKey(transitionPrefix, mediaId), animatedVisibilityScope, RowShape)
         }
     } else {
         Modifier
     }
 
+    MorphCardHost(modifier = modifier) {
     Surface(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .height(PersonRowHeight),
+            .height(PersonRowHeight)
+            .then(morphModifier),
         shape = RowShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         onClick = onClick
@@ -951,6 +1021,7 @@ fun AppearanceRow(
             }
         }
     }
+    }
 }
 
 /** MAIN / SUPPORTING, tinted so the leading role reads first. */
@@ -998,12 +1069,15 @@ fun PersonCharacterRow(
     primaryTitle: String?,
     otherTitles: Int,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The key the row shares with the character page it grows into, see [Morphs]. */
+    morphKey: String? = null
 ) {
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(PersonRowHeight),
+            .height(PersonRowHeight)
+            .morphCard(morphKey, RowShape),
         shape = RowShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         onClick = onClick
@@ -1085,12 +1159,15 @@ fun CreditRow(
     coverUrl: String?,
     cover: CoverImage?,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The key the title page it opens grows out of, see [Morphs]. Null slides the page in. */
+    morphKey: String? = null
 ) {
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(PersonRowHeight),
+            .height(PersonRowHeight)
+            .morphCard(morphKey, RowShape),
         shape = RowShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         onClick = onClick
@@ -1120,12 +1197,11 @@ fun CreditRow(
                 )
                 if (!role.isNullOrBlank()) {
                     Spacer(Modifier.height(2.dp))
-                    Text(
+                    RoleText(
                         text = role,
                         style = MaterialTheme.typography.labelSmall.emphasis(),
                         color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 1
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -1152,12 +1228,15 @@ fun VoiceActorRow(
     titleCount: Int,
     imageUrl: String?,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The key the row shares with the staff page it grows into, see [Morphs]. */
+    morphKey: String? = null
 ) {
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(PersonRowHeight),
+            .height(PersonRowHeight)
+            .morphCard(morphKey, RowShape),
         shape = RowShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         onClick = onClick

@@ -12,6 +12,8 @@ import com.anisync.android.data.AppLocale
 import com.anisync.android.data.AppSettings
 import com.anisync.android.data.CacheInventory
 import com.anisync.android.data.CoverQuality
+import com.anisync.android.data.DisplaySize
+import com.anisync.android.data.MotionStyle
 import com.anisync.android.data.NavBarStyle
 import com.anisync.android.data.NotificationPreferences
 import com.anisync.android.data.account.AccountManager
@@ -180,9 +182,10 @@ class SettingsViewModel @Inject constructor(
                 notificationPreferences.inboxReadTrackingEnabled,
                 notificationPreferences.inboxMarkReadOnOpen,
                 notificationPreferences.mediaUpdatesEnabled,
-                notificationPreferences.submissionUpdatesEnabled
-            ) { readTracking, markOnOpen, mediaUpdates, submissionUpdates ->
-                listOf<Any>(readTracking, markOnOpen, mediaUpdates, submissionUpdates)
+                notificationPreferences.submissionUpdatesEnabled,
+                notificationPreferences.followRequestsEnabled
+            ) { readTracking, markOnOpen, mediaUpdates, submissionUpdates, followRequests ->
+                listOf<Any>(readTracking, markOnOpen, mediaUpdates, submissionUpdates, followRequests)
             }
         ) { airing, forum, activity, inbox ->
             airing + forum + activity + inbox
@@ -239,6 +242,7 @@ class SettingsViewModel @Inject constructor(
             inboxMarkReadOnOpen = notifications[16] as Boolean,
             mediaUpdatesEnabled = notifications[17] as Boolean,
             submissionUpdatesEnabled = notifications[18] as Boolean,
+            followRequestsEnabled = notifications[19] as Boolean,
             isAutoUpdateEnabled = updatesAndNav.autoUpdate,
             isPrereleaseAllowed = updatesAndNav.allowPrerelease,
             navBarStyle = updatesAndNav.navBarStyle,
@@ -268,16 +272,18 @@ class SettingsViewModel @Inject constructor(
             appSettings.mediaArtworkTheming,
             appSettings.scoreOnComplete,
             appSettings.displaySize,
-            ::Triple
+            appSettings.motionStyle,
+            ::DisplayChoices
         ),
-    ) { core, fontPlayground, amoled, appLock, (artworkTheming, scoreOnComplete, displaySize) ->
+    ) { core, fontPlayground, amoled, appLock, choices ->
         core.copy(
             fontPlayground = fontPlayground,
             amoledEnabled = amoled,
             appLockEnabled = appLock,
-            mediaArtworkTheming = artworkTheming,
-            scoreOnComplete = scoreOnComplete,
-            displaySize = displaySize
+            mediaArtworkTheming = choices.mediaArtworkTheming,
+            scoreOnComplete = choices.scoreOnComplete,
+            displaySize = choices.displaySize,
+            motionStyle = choices.motionStyle
         )
     }.stateIn(
         scope = viewModelScope,
@@ -288,6 +294,7 @@ class SettingsViewModel @Inject constructor(
             themeMode = appSettings.themeMode.value,
             amoledEnabled = appSettings.amoledEnabled.value,
             displaySize = appSettings.displaySize.value,
+            motionStyle = appSettings.motionStyle.value,
             navBarStyle = appSettings.navBarStyle.value,
             navBarShowLabels = appSettings.navBarShowLabels.value,
             navBarCornerRadius = appSettings.navBarCornerRadius.value,
@@ -306,6 +313,7 @@ class SettingsViewModel @Inject constructor(
             is SettingsAction.SetThemeMode -> appSettings.setThemeMode(action.mode)
             is SettingsAction.SetAmoledEnabled -> appSettings.setAmoledEnabled(action.enabled)
             is SettingsAction.SetDisplaySize -> appSettings.setDisplaySize(action.size)
+            is SettingsAction.SetMotionStyle -> appSettings.setMotionStyle(action.style)
             is SettingsAction.SetTitleLanguage -> appSettings.setTitleLanguage(action.language)
             is SettingsAction.SetCoverQuality -> appSettings.setCoverQuality(action.quality)
             is SettingsAction.SetHapticEnabled -> appSettings.setHapticEnabled(action.enabled)
@@ -387,6 +395,9 @@ class SettingsViewModel @Inject constructor(
             is SettingsAction.SetFollowsEnabled -> notificationPreferences.setFollowsEnabled(
                 action.enabled
             )
+
+            is SettingsAction.SetFollowRequestsEnabled ->
+                notificationPreferences.setFollowRequestsEnabled(action.enabled)
 
             is SettingsAction.SetMediaUpdatesEnabled ->
                 notificationPreferences.setMediaUpdatesEnabled(action.enabled)
@@ -630,3 +641,11 @@ private fun FontAxisOverrides.withAxis(axis: FontPlaygroundAxis, value: Float): 
         FontPlaygroundAxis.SLANT -> copy(slant = value)
         FontPlaygroundAxis.ROUNDNESS -> copy(roundness = value)
     }
+
+/** The overflow of the settings combine, which is already at the five flows its typed overload takes. */
+private data class DisplayChoices(
+    val mediaArtworkTheming: Boolean,
+    val scoreOnComplete: Boolean,
+    val displaySize: DisplaySize,
+    val motionStyle: MotionStyle,
+)

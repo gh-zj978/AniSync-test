@@ -3,6 +3,7 @@ package com.anisync.android.data
 import com.anisync.android.GetMediaBySortQuery
 import com.anisync.android.GetPaginatedMediaQuery
 import com.anisync.android.GetUpcomingMediaQuery
+import com.anisync.android.data.mapper.withHeader
 import com.anisync.android.data.util.dataOrThrow
 import com.anisync.android.data.util.safeApiCall
 import com.anisync.android.domain.DiscoverRepository
@@ -10,6 +11,7 @@ import com.anisync.android.domain.LibraryEntry
 import com.anisync.android.domain.LibraryStatus
 import com.anisync.android.domain.PaginatedResult
 import com.anisync.android.domain.Result
+import com.anisync.android.domain.TitleSet
 import com.anisync.android.domain.map
 import com.anisync.android.type.MediaFormat
 import com.anisync.android.type.MediaSort
@@ -75,14 +77,17 @@ class DiscoverRepositoryImpl @Inject constructor(
                     userName = review.user?.name ?: "Unknown",
                     userAvatarUrl = review.user?.avatar?.large,
                     createdAt = review.createdAt.toLong(),
+                    mediaId = review.media?.id,
                     mediaTitle = review.media?.title?.userPreferred,
+                    mediaTitles = review.media?.title?.let { TitleSet(it.romaji, it.english, it.native, it.userPreferred) },
                     mediaCoverUrl = review.media?.coverImage?.large,
                     mediaCover = com.anisync.android.domain.CoverImage.of(
                         review.media?.coverImage?.medium,
                         review.media?.coverImage?.large,
                         review.media?.coverImage?.extraLarge
                     ),
-                    mediaBannerUrl = review.media?.bannerImage
+                    mediaBannerUrl = review.media?.bannerImage,
+                    mediaCoverColor = review.media?.coverImage?.color
                 )
             } ?: emptyList()
 
@@ -239,7 +244,7 @@ class DiscoverRepositoryImpl @Inject constructor(
                     averageScore = media.averageScore,
                     seasonYear = media.seasonYear,
                     season = media.season
-                )
+                ).withHeader(media.mediaHeaderFields)
             }
 
             PaginatedResult(
@@ -286,7 +291,7 @@ class DiscoverRepositoryImpl @Inject constructor(
                     genres = media.genres?.filterNotNull().orEmpty(),
                     bannerUrl = media.bannerImage,
                     seasonYear = media.seasonYear
-                )
+                ).withHeader(media.mediaHeaderFields)
             }.orEmpty()
         }
     }
@@ -312,6 +317,6 @@ class DiscoverRepositoryImpl @Inject constructor(
             averageScore = this.averageScore,
             seasonYear = this.seasonYear,
             season = this.season
-        )
+        ).withHeader(mediaHeaderFields)
     }
 }

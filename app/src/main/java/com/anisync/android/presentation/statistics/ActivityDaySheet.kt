@@ -31,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -44,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -54,8 +54,10 @@ import com.anisync.android.domain.parser.RichTextPlainText
 import com.anisync.android.presentation.components.AppCircularProgressIndicator
 import com.anisync.android.presentation.components.AppModalBottomSheet
 import com.anisync.android.presentation.profile.components.MediaTypeLabel
+import com.anisync.android.presentation.util.LocalTitleLanguage
 import com.anisync.android.presentation.util.pluralStringResourceOrDefault
 import com.anisync.android.ui.theme.emphasis
+import com.anisync.android.util.getMediaTitle
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -86,9 +88,9 @@ internal fun ActivityDaySheet(
     viewModel: ActivityDayViewModel = hiltViewModel()
 ) {
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
-    val activities by viewModel.activities.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
-    val errorMessage by viewModel.errorMessage.collectAsState()
+    val activities by viewModel.activities.collectAsStateWithLifecycle()
+    val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+    val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(userId, day.date) { viewModel.load(userId, day) }
 
@@ -192,7 +194,7 @@ private fun ActivityDayRow(activity: UserActivity, onClick: () -> Unit) {
         Instant.ofEpochSecond(activity.timestamp).atZone(ZoneId.systemDefault()).toLocalTime()
     }
     val excerpt = remember(activity.id) { statusExcerpt(activity.bodyMarkdown ?: activity.text) }
-    val title = activity.mediaTitle.ifBlank {
+    val title = activity.getMediaTitle(LocalTitleLanguage.current).ifBlank {
         excerpt ?: stringResource(R.string.statistics_activity_day_posted)
     }
     val meta = activityMeta(activity, hasExcerpt = excerpt != null)

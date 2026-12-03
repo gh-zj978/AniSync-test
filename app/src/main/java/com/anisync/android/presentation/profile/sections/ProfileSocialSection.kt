@@ -14,13 +14,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.ui.platform.LocalContext
-import com.anisync.android.presentation.components.AppCircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,26 +26,28 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anisync.android.R
 import com.anisync.android.domain.SocialThreadComment
-import com.anisync.android.domain.parser.RichTextPlainText
 import com.anisync.android.domain.SocialUser
+import com.anisync.android.domain.parser.RichTextPlainText
+import com.anisync.android.presentation.components.AppCircularProgressIndicator
 import com.anisync.android.presentation.components.EmptyState
 import com.anisync.android.presentation.forum.components.ForumThreadCard
 import com.anisync.android.presentation.forum.components.shared.AuthorRow
 import com.anisync.android.presentation.forum.components.shared.StatBadge
+import com.anisync.android.presentation.profile.ProfileHandoffs
 import com.anisync.android.presentation.profile.ProfileSocialTab
 import com.anisync.android.presentation.profile.ProfileUiState
-import com.anisync.android.presentation.profile.viewerOwnsProfile
 import com.anisync.android.presentation.profile.components.LoadFailedState
 import com.anisync.android.presentation.profile.components.PlaceholderTabContent
+import com.anisync.android.presentation.profile.viewerOwnsProfile
 import com.anisync.android.util.ShareUtils
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 fun LazyListScope.profileSocialTab(
     uiState: ProfileUiState,
     modifier: Modifier = Modifier,
@@ -59,7 +59,9 @@ fun LazyListScope.profileSocialTab(
     /** Set on the viewer's own profile, where each follower carries a remove button. */
     onRemoveFollower: ((SocialUser) -> Unit)? = null,
     onToggleFollow: (SocialUser) -> Unit = {},
-    onRetry: () -> Unit = {}
+    onRetry: () -> Unit = {},
+    selectedThreadId: Int? = null,
+    onAnswerFollowRequest: (SocialUser, Boolean) -> Unit = { _, _ -> },
 ) {
     val selectedTab = uiState.selectedSocialTab
 
@@ -95,6 +97,7 @@ fun LazyListScope.profileSocialTab(
         ProfileSocialTab.MUTUALS -> uiState.mutualsHasNextPage
         ProfileSocialTab.FORUM_THREADS -> uiState.threadsHasNextPage
         ProfileSocialTab.FORUM_COMMENTS -> uiState.commentsHasNextPage
+        ProfileSocialTab.REQUESTS -> uiState.followRequestsHasNextPage
     }
 
     when (selectedTab) {
@@ -139,7 +142,9 @@ fun LazyListScope.profileSocialTab(
                         thread = thread,
                         onClick = { onThreadClick(thread.id, thread.title) },
                         modifier = Modifier.padding(horizontal = 16.dp),
+                        selected = thread.id == selectedThreadId,
                         onUserClick = onUserClick,
+                        morphSource = "profile_threads",
                         onLastReplyClick = { threadId, commentId ->
                             onCommentClick(threadId, commentId, thread.title)
                         }
@@ -186,6 +191,75 @@ fun LazyListScope.profileSocialTab(
                 }
             }
         }
+        ProfileSocialTab.REQUESTS -> renderFollowRequests(
+            uiState = uiState,
+            modifier = modifier,
+            onUserClick = onUserClick,
+            onLoadMore = onLoadMore,
+            userColumns = userColumns,
+            onAnswer = onAnswerFollowRequest
+        )
+    }
+}
+
+private fun LazyListScope.renderFollowRequests(
+    uiState: ProfileUiState,
+    modifier: Modifier,
+    onUserClick: (String) -> Unit,
+    onLoadMore: () -> Unit,
+    userColumns: Int,
+    onAnswer: (SocialUser, Boolean) -> Unit
+) {
+    val requests = uiState.followRequests
+    if (requests.isEmpty()) {
+        item(key = "follow_requests_empty") {
+            if (uiState.isFollowRequestsLoading) {
+                PaginatingSpinner()
+            } else {
+                EmptyState(
+                    icon = Icons.Default.PersonAdd,
+                    title = stringResource(R.string.profile_people_empty_requests),
+                    description = stringResource(R.string.profile_people_empty_requests_body),
+                    modifier = modifier.height(360.dp)
+                )
+            }
+        }
+        return
+    }
+    val columns = (userColumns / 3).coerceIn(1, 2)
+    val rowItems = requests.chunked(columns)
+    item(key = "follow_requests_top_spacer") { Spacer(modifier = Modifier.height(4.dp)) }
+    itemsIndexed(
+        items = rowItems,
+        key = { _, row -> "follow_request_row_${row.first().id}" },
+        contentType = { _, _ -> "social_row" }
+    ) { rowIndex, row ->
+        if (rowIndex >= rowItems.size - 2 && uiState.followRequestsHasNextPage && !uiState.isFollowRequestsLoading) {
+            LaunchedEffect(rowIndex) { onLoadMore() }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            row.forEach { user ->
+                FollowRequestRow(
+                    user = user,
+                    isAnswering = user.id in uiState.answeringFollowRequests,
+                    onClick = { onUserClick(ProfileHandoffs.offered(user.name, user.avatarUrl)) },
+                    onAccept = { onAnswer(user, true) },
+                    onDecline = { onAnswer(user, false) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            repeat(columns - row.size) {
+                Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+    if (uiState.isFollowRequestsLoading) {
+        item(key = "follow_requests_paginating") { PaginatingSpinner() }
     }
 }
 
@@ -275,7 +349,7 @@ private fun LazyListScope.renderSocialUsers(
                     PersonRow(
                         user = user,
                         showFollow = viewerId != null && user.id != viewerId,
-                        onClick = { onUserClick(user.name) },
+                        onClick = { onUserClick(ProfileHandoffs.offered(user.name, user.avatarUrl)) },
                         onToggleFollow = { onToggleFollow(user) },
                         onRemove = onRemoveUser?.let { { it(user) } },
                         modifier = Modifier.weight(1f)

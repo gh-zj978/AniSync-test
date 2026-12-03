@@ -17,6 +17,8 @@ query GetForumOverview($page: Int = 1, $perPage: Int = 15, $sort: [ThreadSort] =
         id
         isBlocked
         name
+        donatorTier
+        donatorBadge
         avatar {
           large
         }
@@ -34,6 +36,9 @@ query GetForumOverview($page: Int = 1, $perPage: Int = 15, $sort: [ThreadSort] =
       mediaCategories {
         title {
           romaji
+          english
+          native
+          userPreferred
         }
         coverImage {
           medium
